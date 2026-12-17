@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+dist/
+build/
+.angular/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Logs & Test Outputs
+*.log
+coverage/
+tmp/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Database backups
+backup/
+dump/
+*.bson
+*.archive
+*.sql
+*_backup.json
+
+# Private keys and credentials
+*.pem
+*.key
+*.p12
+*.pfx
+.npmrc
+credentials.json
+secrets.json
+
+# Postman sensitive files
+*.postman_environment.json
+*.postman_globals.json

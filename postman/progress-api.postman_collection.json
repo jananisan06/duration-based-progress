@@ -1,0 +1,198 @@
+{
+  "info": {
+    "name": "Duration-Based Project Progress API",
+    "_postman_id": "6d7a6c2e-5f41-4a7b-9d8a-3e8a7f1c2001",
+    "description": "Importable Postman collection for testing the duration-based-progress REST API, including valid workflows and negative validation/error test cases.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:4000",
+      "type": "string"
+    },
+    {
+      "key": "projectId",
+      "value": "P001",
+      "type": "string"
+    },
+    {
+      "key": "taskId",
+      "value": "T006",
+      "type": "string"
+    },
+    {
+      "key": "asOfDate",
+      "value": "2026-12-15",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Health Check",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/health",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "health"]
+        }
+      }
+    },
+    {
+      "name": "2. List Projects",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/projects",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "projects"]
+        }
+      }
+    },
+    {
+      "name": "3. Get Project Progress (Reference Date 2026-12-15)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/projects/{{projectId}}/progress?asOfDate={{asOfDate}}&includeHierarchy=true",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "projects", "{{projectId}}", "progress"],
+          "query": [
+            { "key": "asOfDate", "value": "{{asOfDate}}" },
+            { "key": "includeHierarchy", "value": "true" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "4. Get Project Progress (Summary Only, includeHierarchy=false)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/projects/{{projectId}}/progress?asOfDate={{asOfDate}}&includeHierarchy=false",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "projects", "{{projectId}}", "progress"],
+          "query": [
+            { "key": "asOfDate", "value": "{{asOfDate}}" },
+            { "key": "includeHierarchy", "value": "false" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "5. Get Subtree Progress (T005 Requirement Analysis)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/projects/{{projectId}}/tasks/T005/progress?asOfDate={{asOfDate}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "projects", "{{projectId}}", "tasks", "T005", "progress"],
+          "query": [{ "key": "asOfDate", "value": "{{asOfDate}}" }]
+        }
+      }
+    },
+    {
+      "name": "6. Update Leaf Task Progress (Valid)",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"status\": \"IN_PROGRESS\",\n  \"activePercentage\": 65,\n  \"asOfDate\": \"2026-12-15\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/projects/{{projectId}}/tasks/{{taskId}}/progress",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "projects", "{{projectId}}", "tasks", "{{taskId}}", "progress"]
+        }
+      }
+    },
+    {
+      "name": "7. Get Project Calendar",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/projects/{{projectId}}/calendar",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "projects", "{{projectId}}", "calendar"]
+        }
+      }
+    },
+    {
+      "name": "8. [Invalid] Update Parent Phase Progress (Expect 400)",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"activePercentage\": 80\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/projects/{{projectId}}/tasks/T001/progress",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "projects", "{{projectId}}", "tasks", "T001", "progress"]
+        }
+      }
+    },
+    {
+      "name": "9. [Invalid] Out-of-Range Percentage 150 (Expect 400)",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"activePercentage\": 150\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/projects/{{projectId}}/tasks/{{taskId}}/progress",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "projects", "{{projectId}}", "tasks", "{{taskId}}", "progress"]
+        }
+      }
+    },
+    {
+      "name": "10. [Invalid] Impossible Calendar Date 2026-02-30 (Expect 400)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/projects/{{projectId}}/progress?asOfDate=2026-02-30",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "projects", "{{projectId}}", "progress"],
+          "query": [{ "key": "asOfDate", "value": "2026-02-30" }]
+        }
+      }
+    },
+    {
+      "name": "11. [Invalid] Cross-Project Task Access P001/T103 (Expect 404)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/projects/P001/tasks/T103/progress",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "projects", "P001", "tasks", "T103", "progress"]
+        }
+      }
+    },
+    {
+      "name": "12. [Invalid] Unknown Project ID (Expect 404)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/projects/P999/progress",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "projects", "P999", "progress"]
+        }
+      }
+    }
+  ]
+}
