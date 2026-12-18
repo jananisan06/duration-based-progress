@@ -33,7 +33,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
         }
         callback(null, false);
       },
-      methods: ['GET', 'PATCH', 'OPTIONS'],
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization']
     })
   );

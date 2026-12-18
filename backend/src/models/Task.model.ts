@@ -28,6 +28,12 @@ const TaskSchema = new Schema<TaskDocument>(
       min: 0,
       max: 100
     },
+    manualMilestonePercentage: {
+      type: Number,
+      default: null,
+      min: 0,
+      max: 100
+    },
     isDeleted: { type: Boolean, default: false }
   },
   {

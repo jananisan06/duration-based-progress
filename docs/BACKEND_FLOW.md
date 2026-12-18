@@ -1,79 +1,59 @@
-# Backend Architecture, Calculation Logic & Edge Cases
+# Backend Architecture, Dual Calculation Engines & Edge Cases
 
 ## 1. End-to-End Architecture
 
 ```mermaid
 flowchart LR
     UI["Angular 21 SPA\n(Overview, Planner, Analytics, Calendar)"] -->|"HTTP/JSON"| API["Express REST Routes\n+ Zod Validation"]
-    API --> CTRL["ProgressController\n(Thin HTTP Adapter)"]
-    CTRL --> SVC["ProgressService\n(Business Orchestration)"]
-    SVC --> REPO["IProgressRepository"]
-    REPO -->|"DATA_SOURCE=mock"| MOCK["MockProgressRepository\n(Seeded In-Memory Store)"]
-    REPO -->|"DATA_SOURCE=mongodb"| MONGO["MongoProgressRepository\n(Mongoose Lean Queries)"]
-    MONGO --> DB[("MongoDB\nduration_progress_db")]
-    SVC --> ENGINE["Pure Calculation Engine\n1. Map Hierarchy & Cycle Check\n2. Calendar Prefix-Sum Index\n3. Leaf Planned & Actual Math\n4. Iterative Post-Order DFS\n5. Final-Stage Rounding"]
+    API --> CTRL["ProgressController"]
+    CTRL --> SVC["ProgressService"]
+    SVC --> REPO["IProgressRepository\n(MongoProgressRepository / Mock)"]
+    REPO --> DB[("MongoDB\nduration_progress_db")]
+    SVC --> HIER["Map Hierarchy Builder\n+ Cycle Check (O(N))"]
+    HIER -->|"method=duration"| DUR["Duration Engine\nEqual-Child Arithmetic Mean"]
+    HIER -->|"method=milestone"| MIL["Milestone Engine\n1. Top-Down Weightage Distribution\n2. Prefix-Sum Working Days\n3. Bottom-Up Sum Contribution Rollup"]
 ```
 
 ---
 
-## 2. Calculation Rules
+## 2. Duration-Based vs. Milestone-Based Calculation
 
-### Planned Progress (Leaf Tasks)
-$$\text{Planned Progress (\%)} = \left(\frac{\text{Elapsed Working Days}}{\text{Total Planned Working Days}}\right) \times 100$$
+### Duration-Based (Preserved Unchanged)
+- Leaf planned progress = $(\text{Elapsed Working Days} / \text{Total Planned Working Days}) \times 100$.
+- Leaf actual progress = explicit `activePercentage` (including `0`) or status fallback (`NOT_STARTED: 0`, `OPEN: 0`, `IN_PROGRESS: 50`, `COMPLETED: 100`, `CLOSED: 100`).
+- Parent rollup = **equal-child arithmetic mean** of immediate children's progress.
 
-- **Inclusive Date Counting:** Both `startDate` and `endDate` are included if they fall on configured working days and are not holidays.
-- **Timezone Consistency:** If `asOfDate` is omitted, `getCurrentDateInTimezone(project.timezone)` uses `Intl.DateTimeFormat` parts to resolve the project's local `YYYY-MM-DD` date.
-- **Boundaries:**
-  - `asOfDate < startDate` → `0%` (`elapsedWorkingDays = 0`).
-  - `asOfDate >= endDate` (for valid nonzero working duration) → `100%` (`elapsedWorkingDays = totalPlannedWorkingDays`).
-  - `endDate < startDate`, invalid date format, or `totalPlannedWorkingDays === 0` → `plannedProgress = null`, `scheduleIndicator = "NOT_APPLICABLE"`.
-
-### Actual Progress (Leaf Tasks)
-- **Primary Source:** `activePercentage` when present and finite in `[0, 100]`. An explicit `0` is preserved (`actualProgressSource = "EXPLICIT"`).
-- **Proposed Status-Based Fallback Rules** (applied only when `activePercentage` is `null` or `undefined`):
-  - `NOT_STARTED` → `0%`
-  - `OPEN` → `0%`
-  - `IN_PROGRESS` → `50%`
-  - `COMPLETED` → `100%`
-  - `CLOSED` → `100%`
-- **Historical `asOfDate` Policy:** Historical actual snapshots are not fabricated. When `asOfDate` is in the past, planned progress is recalculated for that date while actual progress shows the latest recorded value, labeled transparently via `actualProgressNote` and `actualProgressDataTimestamp`.
-
-### Parent-Child Bottom-Up Aggregation & Limitations
-- Computed via **iterative post-order DFS** (`Leaf Task` → `Task Group` → `Phase` → `Project`), supporting arbitrary future nesting depth without changing core logic.
-- **Formula:** Equal-child arithmetic mean of immediate children's unrounded progress values (`Sum of Immediate Children's Progress / Count of Valid Immediate Children`).
-- **Documented Limitations vs. Alternatives:**
-  - *Equal-Child Averaging (implemented):* Treats all sibling task groups or leaves identically regardless of duration. A 1-day task and a 30-day task carry equal weight under the same parent.
-  - *Duration-Weighted Aggregation:* Weights each leaf by `totalPlannedWorkingDays`, reflecting effort/calendar size more accurately, but requires weighting rules for non-leaf intermediates.
-  - *Leaf-Weighted Aggregation:* Averages all descendant leaves directly instead of averaging per hierarchy tier, preventing small sibling groups from overweighting individual tasks.
-
-### Variance & Schedule Indicators
-- $\text{Variance} = \text{Actual Progress} - \text{Planned Progress}$ (in percentage points).
-- `ON_TRACK`: $|\text{Variance}| \le 0.01$ (configured via `ON_TRACK_TOLERANCE`).
-- `AHEAD_OF_SCHEDULE`: $\text{Variance} > 0.01$.
-- `BEHIND_SCHEDULE`: $\text{Variance} < -0.01$.
-- `NOT_APPLICABLE`: Either planned or actual progress is unavailable.
-- *Disclaimer:* This indicator measures duration-based progress deviation, not formal critical-path schedule float/delay.
+### Milestone-Based (`milestoneEngine.ts`)
+1. **Top-Down Weightage Distribution (`distributeMilestoneWeights`):**
+   - Root project total budget = `100%`.
+   - For each parent with effective weightage $W$:
+     - Numeric `manualMilestonePercentage` (including explicit `0`) is treated as manually assigned.
+     - `null` / absent is treated as unassigned (receives an equal share of remaining weightage: $(W - \sum \text{manual}) / \text{unassignedCount}$).
+2. **Three Validation Modes:**
+   - **Strict Mode (`STRICT`):** Rejects negative/non-finite inputs, manual sums exceeding $W$, or manual sums $\neq W$ when no unassigned children remain (`400 Bad Request`). Default for finalized configurations.
+   - **Normalization Mode (`NORMALIZATION`):**
+     - If unassigned children exist and $\sum \text{manual} \le W$, distributes remainder automatically to unassigned children.
+     - If $\sum \text{manual} > W$ or all children are manual with $\sum \text{manual} \neq W$, scales each assigned value by $(\text{manual} / \sum \text{manual}) \times W$ (unassigned siblings receive `0%`) while preserving original manual inputs.
+     - Rejects allocations where all children are manually assigned `0%` under a positive parent ($W > 0$), and safely handles $W = 0$ parents without division by zero.
+   - **Flexible Mode (`FLEXIBLE`):** Preserves manual values as a `DRAFT` configuration without normalization or negative automatic weights, sets `isFinalizedReport: false`, and surfaces explicit warnings.
+3. **Leaf Contributions & Parent Sum Rollup:**
+   - $\text{Planned Contribution} = (\text{Planned Completion} / 100) \times \text{Effective Weightage}$.
+   - $\text{Actual Contribution} = (\text{Actual Completion} / 100) \times \text{Effective Weightage}$.
+   - Parent Contribution = $\sum \text{Immediate Children's Contributions}$ (no double counting).
+   - Parent Individual Completion = $(\text{Parent Contribution} / \text{Parent Effective Weightage}) \times 100$ (returns `null` when parent weightage is `0` to prevent division by zero).
+   - $\text{Contribution Variance} = \text{Actual Contribution} - \text{Planned Contribution}$.
 
 ---
 
-## 3. Validation & Edge-Case Matrix
+## 3. Child Dates & Schedule Policy
 
-| Edge Case | Handling Strategy |
-| --- | --- |
-| Invalid `startDate` / `endDate` or impossible date (`2026-02-30`) | Strict calendar validation (`isValidIsoDate`). Leaf marked `isValidRange: false`, `plannedProgress: null`, `NOT_APPLICABLE`. |
-| `endDate < startDate` | Rejected from planned calculation; leaf receives `isValidRange: false` and explicit `validationNote`. |
-| Tasks not started (`asOfDate < startDate`) | `elapsedWorkingDays = 0`, `plannedProgress = 0%`. |
-| Overdue tasks (`asOfDate > endDate`) | `elapsedWorkingDays` capped at `totalPlannedWorkingDays`; `plannedProgress = 100%`; negative variance if `actual < 100%`. |
-| Zero working-day duration | `totalPlannedWorkingDays = 0`, `plannedProgress = null`, `scheduleIndicator = NOT_APPLICABLE`. |
-| Single-working-day task | `totalPlannedWorkingDays = 1`; `100%` planned on or after that date. |
-| Holiday falling on weekend | Weekend check and holiday `Set` both skip the day once; never double-subtracted. |
-| Missing parent / deleted parent with active child | Throws `HierarchyIntegrityError` (`409 Conflict`); never silently ignored. |
-| Circular hierarchy (`A -> B -> A` or `A -> A`) | Detected by iterative 3-state DFS; throws `HierarchyIntegrityError` (`409 Conflict`). |
-| Duplicate `taskId` in project | Detected during `Map` construction; throws `HierarchyIntegrityError` (`409 Conflict`). |
-| Empty project / empty parent group | Empty project returns `null` percentages and `NOT_APPLICABLE`. Empty group returns `NOT_APPLICABLE` and is excluded from parent mean. |
-| Invalid percentage (`<0`, `>100`, `NaN`) or unknown status | Rejected with `ValidationError` (`400 Bad Request`); never silently coerced. |
-| Explicit `0` actual progress vs missing (`null`) | `0` is treated as `EXPLICIT`; `null` triggers `STATUS_FALLBACK`. |
-| Soft-deleted tasks (`isDeleted: true`) | Filtered out at repository/hierarchy boundary. |
-| Cross-project access or invalid IDs | All queries scope by `(projectId, taskId)`; cross-project task lookup returns `404 Not Found`. |
-| Invalid `asOfDate` query param | Zod middleware returns `400 Bad Request`. |
-| Database failure | `MongoProgressRepository` wraps errors in `DatabaseError` (`503 Service Unavailable`). |
+- Overlapping task schedules and non-sequential SAP phases are allowed.
+- `endDate < startDate` or invalid calendar dates (`2026-02-30`) are strictly rejected (`400`).
+- Child leaf tasks whose valid schedules extend outside the project's nominal `startDate..endDate` are **allowed** and flagged with non-blocking `CHILD_OUTSIDE_PROJECT_DATES` warnings.
+
+---
+
+## 4. Atomic Standalone MongoDB Persistence
+
+- `duration-progress-mongodb` runs as a single-node `mongo:8.0` container (no replica set).
+- `Project.milestoneWeights` (`Record<string, number | null>`) + `Project.milestoneConfigVersion` (`number`) are updated in a **single atomic `findOneAndUpdate`** operation with optimistic locking (`409 Conflict` on stale concurrent edits), followed by task mirroring. Existing `projects` and `tasks` documents without milestone fields remain 100% compatible.

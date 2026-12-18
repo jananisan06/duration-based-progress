@@ -40,15 +40,15 @@ describe('REST API Integration Tests', () => {
     expect(res.body.leafTaskCount).toBe(8);
     expect(res.body.tasks).toHaveLength(2); // Explore Phase + Realize Phase
 
-    // Verify Gap Identification (T006): 10 working days, 6 elapsed -> 60% planned, 40% actual, -20 variance
+    // Verify Gap Identification (T006): 2026-12-13..2026-12-16 => 3 working days, 2 elapsed -> 66.67% planned, 40% actual
     const explorePhase = res.body.tasks.find((t: { taskId: string }) => t.taskId === 'T001');
     const reqAnalysis = explorePhase.children.find((t: { taskId: string }) => t.taskId === 'T005');
     const gapId = reqAnalysis.children.find((t: { taskId: string }) => t.taskId === 'T006');
-    expect(gapId.workingDays.totalPlannedWorkingDays).toBe(10);
-    expect(gapId.workingDays.elapsedWorkingDays).toBe(6);
-    expect(gapId.plannedProgress).toBe(60);
+    expect(gapId.workingDays.totalPlannedWorkingDays).toBe(3);
+    expect(gapId.workingDays.elapsedWorkingDays).toBe(2);
+    expect(gapId.plannedProgress).toBe(66.67);
     expect(gapId.actualProgress).toBe(40);
-    expect(gapId.variance).toBe(-20);
+    expect(gapId.variance).toBe(-26.67);
     expect(gapId.scheduleIndicator).toBe('BEHIND_SCHEDULE');
   });
 
@@ -119,5 +119,74 @@ describe('REST API Integration Tests', () => {
     expect(res.status).toBe(200);
     expect(res.body.workingDaysOfWeek).toEqual([1, 2, 3, 4, 5]);
     expect(res.body.holidays).toContain('2026-12-25');
+  });
+
+  it('keeps Duration-Based progress, variance, and rollup identical before and after changing milestone weightages and validation modes', async () => {
+    const asOfDate = '2026-12-15';
+
+    const durBefore = await request(app).get(
+      `/api/projects/P001/progress?method=duration&asOfDate=${asOfDate}`
+    );
+    const msBefore = await request(app).get(
+      `/api/projects/P001/progress?method=milestone&asOfDate=${asOfDate}`
+    );
+    expect(durBefore.status).toBe(200);
+    expect(msBefore.status).toBe(200);
+
+    // Update milestone weightages heavily towards Explore Phase (T001=90%, T008=10%)
+    const patchStrict = await request(app)
+      .patch(`/api/projects/P001/milestone-settings?asOfDate=${asOfDate}`)
+      .send({
+        milestoneValidationMode: 'STRICT',
+        expectedVersion: 1,
+        weights: { T001: 90, T008: 10, T002: 70, T005: 20 }
+      });
+    expect(patchStrict.status).toBe(200);
+
+    // Also test switching validation mode to NORMALIZATION and FLEXIBLE
+    const patchNorm = await request(app)
+      .patch(`/api/projects/P001/milestone-settings?asOfDate=${asOfDate}`)
+      .send({
+        milestoneValidationMode: 'NORMALIZATION',
+        expectedVersion: 2,
+        weights: { T001: 80, T008: 40 }
+      });
+    expect(patchNorm.status).toBe(200);
+
+    const durAfter = await request(app).get(
+      `/api/projects/P001/progress?method=duration&asOfDate=${asOfDate}`
+    );
+    const durDefaultAfter = await request(app).get(
+      `/api/projects/P001/progress?asOfDate=${asOfDate}`
+    );
+    const msAfter = await request(app).get(
+      `/api/projects/P001/progress?method=milestone&asOfDate=${asOfDate}`
+    );
+
+    expect(durAfter.status).toBe(200);
+    expect(durDefaultAfter.status).toBe(200);
+    expect(msAfter.status).toBe(200);
+
+    // Duration-Based results must remain 100% identical
+    expect(durAfter.body.plannedProgress).toBe(durBefore.body.plannedProgress);
+    expect(durAfter.body.actualProgress).toBe(durBefore.body.actualProgress);
+    expect(durAfter.body.variance).toBe(durBefore.body.variance);
+    expect(durAfter.body.scheduleIndicator).toBe(durBefore.body.scheduleIndicator);
+    expect(durAfter.body.phaseSummary).toEqual(durBefore.body.phaseSummary);
+    expect(durDefaultAfter.body.plannedProgress).toBe(durBefore.body.plannedProgress);
+    expect(durDefaultAfter.body.actualProgress).toBe(durBefore.body.actualProgress);
+    expect(durDefaultAfter.body.variance).toBe(durBefore.body.variance);
+
+    // Strip updatedAt timestamps to verify every calculated metric in the entire tree is identical
+    const stripTimestamps = (nodes: Array<Record<string, unknown>>): unknown[] =>
+      nodes.map(({ updatedAt: _u, children, ...rest }) => ({
+        ...rest,
+        children: stripTimestamps((children as Array<Record<string, unknown>>) ?? [])
+      }));
+    expect(stripTimestamps(durAfter.body.tasks)).toEqual(stripTimestamps(durBefore.body.tasks));
+
+    // Milestone-Based results must change appropriately
+    expect(msAfter.body.plannedProgress).not.toBe(msBefore.body.plannedProgress);
+    expect(msAfter.body.actualProgress).not.toBe(msBefore.body.actualProgress);
   });
 });

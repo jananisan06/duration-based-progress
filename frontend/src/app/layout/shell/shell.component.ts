@@ -11,12 +11,15 @@ import { CommonModule } from '@angular/common';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
 import { MatButtonModule } from '@angular/material/button';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { CalculationMethod } from '../../core/models/progress.models';
 import { WorkspaceStateService } from '../../core/services/workspace-state.service';
+import { CreateProjectDialogComponent } from '../../features/projects/create-project-dialog.component';
 
 interface NavItem {
   label: string;
@@ -33,6 +36,7 @@ interface NavItem {
     RouterLink,
     RouterLinkActive,
     MatButtonModule,
+    MatDialogModule,
     MatFormFieldModule,
     MatIconModule,
     MatProgressBarModule,
@@ -42,12 +46,10 @@ interface NavItem {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="app-layout" [class.sidebar-collapsed]="collapsed()">
-      <!-- Mobile backdrop -->
       @if (mobileMenuOpen()) {
         <div class="mobile-backdrop" (click)="mobileMenuOpen.set(false)"></div>
       }
 
-      <!-- Collapsible Navy Sidebar -->
       <aside class="sidebar" [class.mobile-open]="mobileMenuOpen()">
         <div class="sidebar-brand">
           <div class="brand-mark">
@@ -55,8 +57,8 @@ interface NavItem {
           </div>
           @if (!collapsed()) {
             <div class="brand-text">
-              <span class="brand-title">Duration-Based Progress</span>
-<span class="brand-subtitle">Project Progress Management</span>
+              <span class="brand-title">Project Progress</span>
+              <span class="brand-subtitle">Enterprise PMO Control</span>
             </div>
           }
         </div>
@@ -94,7 +96,6 @@ interface NavItem {
         </div>
       </aside>
 
-      <!-- Main Workspace -->
       <div class="workspace-shell">
         <header class="topbar">
           <div class="topbar-left">
@@ -110,7 +111,7 @@ interface NavItem {
 
             <div class="breadcrumb-block">
               <div class="app-title-row">
-                <span class="app-name">Duration-Based Progress</span>
+                <span class="app-name">Project Progress Management</span>
                 <span class="sep">/</span>
                 <span class="project-crumb">{{ state.activeProject()?.projectName || 'Loading...' }}</span>
                 <span class="sep">/</span>
@@ -136,6 +137,19 @@ interface NavItem {
             </div>
 
             <div class="control-group">
+              <label for="calc-method-select" class="control-label">Calculation Method</label>
+              <select
+                id="calc-method-select"
+                class="control-input method-select"
+                [value]="state.calculationMethod()"
+                (change)="onMethodChange($event)"
+              >
+                <option value="duration">Duration-Based</option>
+                <option value="milestone">Milestone-Based</option>
+              </select>
+            </div>
+
+            <div class="control-group">
               <label for="as-of-date-input" class="control-label">Calculation Date</label>
               <input
                 id="as-of-date-input"
@@ -145,6 +159,17 @@ interface NavItem {
                 (change)="onDateChange($event)"
               />
             </div>
+
+            <button
+              mat-flat-button
+              color="primary"
+              type="button"
+              class="create-project-btn"
+              (click)="openCreateProject()"
+            >
+              <mat-icon aria-hidden="true">add</mat-icon>
+              <span>Create Project</span>
+            </button>
 
             <button
               mat-stroked-button
@@ -302,7 +327,6 @@ interface NavItem {
         background: rgba(148, 163, 184, 0.2);
         color: #ffffff;
       }
-
       .workspace-shell {
         flex: 1;
         min-width: 0;
@@ -319,7 +343,7 @@ interface NavItem {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 16px;
+        gap: 14px;
         flex-wrap: wrap;
       }
       .topbar-left {
@@ -356,7 +380,7 @@ interface NavItem {
       .topbar-controls {
         display: flex;
         align-items: flex-end;
-        gap: 12px;
+        gap: 10px;
         flex-wrap: wrap;
       }
       .control-group {
@@ -387,8 +411,12 @@ interface NavItem {
         border-color: var(--color-planned);
       }
       .project-select {
-        min-width: 220px;
+        min-width: 210px;
       }
+      .method-select {
+        min-width: 155px;
+      }
+      .create-project-btn,
       .refresh-btn {
         height: 36px;
       }
@@ -398,7 +426,7 @@ interface NavItem {
       .main-content {
         flex: 1;
         padding: 22px 24px 32px;
-        max-width: 1520px;
+        max-width: 1560px;
         width: 100%;
         margin: 0 auto;
       }
@@ -462,6 +490,7 @@ interface NavItem {
 export class ShellComponent implements OnInit {
   public readonly state = inject(WorkspaceStateService);
   private readonly router = inject(Router);
+  private readonly dialog = inject(MatDialog);
 
   public readonly collapsed = signal<boolean>(false);
   public readonly mobileMenuOpen = signal<boolean>(false);
@@ -505,11 +534,23 @@ export class ShellComponent implements OnInit {
     this.state.selectProject(target.value);
   }
 
+  public onMethodChange(event: Event): void {
+    const target = event.target as HTMLSelectElement;
+    this.state.changeCalculationMethod(target.value as CalculationMethod);
+  }
+
   public onDateChange(event: Event): void {
     const target = event.target as HTMLInputElement;
     if (target.value) {
       this.state.changeAsOfDate(target.value);
     }
+  }
+
+  public openCreateProject(): void {
+    this.dialog.open(CreateProjectDialogComponent, {
+      width: '640px',
+      autoFocus: false
+    });
   }
 
   private syncResponsiveCollapse(width: number): void {

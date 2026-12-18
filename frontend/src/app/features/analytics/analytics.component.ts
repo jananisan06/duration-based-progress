@@ -15,7 +15,7 @@ import { ChartCanvasComponent } from '../../shared/components/chart-canvas/chart
       <div class="analytics-page">
         <section class="enterprise-card page-header">
           <div>
-            <h1>Progress Analytics</h1>
+            <h1>Progress Analytics ({{ p.calculationMethodType === 'milestone' ? 'Milestone-Based' : 'Duration-Based' }})</h1>
             <p>
               Real-time analytical breakdown for <strong>{{ p.projectName }}</strong> as of
               <strong>{{ p.asOfDate }}</strong>
@@ -27,10 +27,29 @@ import { ChartCanvasComponent } from '../../shared/components/chart-canvas/chart
           </div>
         </section>
 
+        @if (p.calculationMethodType === 'milestone' && p.isFinalizedReport === false) {
+          <section class="enterprise-card draft-alert" role="alert">
+            <mat-icon aria-hidden="true">warning_amber</mat-icon>
+            <div>
+              <strong>Draft Milestone Configuration Detected:</strong>
+              <span>
+                Weightages are currently in draft status and do not form a finalized 100% report.
+                Charts below display draft estimates until weightages are finalized.
+              </span>
+            </div>
+          </section>
+        }
+
         <section class="charts-grid">
           <div class="enterprise-card chart-card">
             <div class="card-head">
-              <h2>Overall Planned vs Actual Progress</h2>
+              <h2>
+                {{
+                  p.calculationMethodType === 'milestone'
+                    ? 'Overall Weighted Planned vs Actual Progress'
+                    : 'Overall Planned vs Actual Progress'
+                }}
+              </h2>
               <span>Project-wide aggregate (%)</span>
             </div>
             <app-chart-canvas [config]="overallConfig()" [height]="260"></app-chart-canvas>
@@ -38,8 +57,20 @@ import { ChartCanvasComponent } from '../../shared/components/chart-canvas/chart
 
           <div class="enterprise-card chart-card">
             <div class="card-head">
-              <h2>Phase-wise Planned vs Actual Progress</h2>
-              <span>Comparison across root SAP implementation phases</span>
+              <h2>
+                {{
+                  p.calculationMethodType === 'milestone'
+                    ? 'Phase-wise Weighted Contribution (Planned vs Actual)'
+                    : 'Phase-wise Planned vs Actual Progress'
+                }}
+              </h2>
+              <span>
+                {{
+                  p.calculationMethodType === 'milestone'
+                    ? 'Weighted project contribution per phase (%)'
+                    : 'Comparison across root phases (%)'
+                }}
+              </span>
             </div>
             <app-chart-canvas [config]="phaseComparisonConfig()" [height]="260"></app-chart-canvas>
           </div>
@@ -54,10 +85,22 @@ import { ChartCanvasComponent } from '../../shared/components/chart-canvas/chart
 
           <div class="enterprise-card chart-card">
             <div class="card-head">
-              <h2>Task Status Distribution</h2>
-              <span>Count of leaf tasks by status</span>
+              <h2>
+                {{
+                  p.calculationMethodType === 'milestone'
+                    ? 'Phase Milestone Weightage Distribution'
+                    : 'Task Status Distribution'
+                }}
+              </h2>
+              <span>
+                {{
+                  p.calculationMethodType === 'milestone'
+                    ? 'Effective milestone weightage share per phase (%)'
+                    : 'Count of leaf tasks by status'
+                }}
+              </span>
             </div>
-            <app-chart-canvas [config]="statusDistConfig()" [height]="260"></app-chart-canvas>
+            <app-chart-canvas [config]="fourthChartConfig()" [height]="260"></app-chart-canvas>
           </div>
 
           <div class="enterprise-card chart-card span-two">
@@ -111,6 +154,16 @@ import { ChartCanvasComponent } from '../../shared/components/chart-canvas/chart
         font-size: 16px;
         width: 16px;
         height: 16px;
+      }
+      .draft-alert {
+        padding: 12px 16px;
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        background: #fef2f2;
+        border-color: #fecaca;
+        color: #991b1b;
+        font-size: 13px;
       }
       .charts-grid {
         display: grid;
@@ -175,19 +228,20 @@ export class AnalyticsComponent {
 
   public readonly phaseComparisonConfig = computed<ChartConfiguration>(() => {
     const phases = this.state.projectProgress()?.phaseSummary ?? [];
+    const isMilestone = this.state.projectProgress()?.calculationMethodType === 'milestone';
     return {
       type: 'bar',
       data: {
         labels: phases.map((ph) => ph.taskName),
         datasets: [
           {
-            label: 'Planned (%)',
+            label: isMilestone ? 'Planned Contribution (%)' : 'Planned (%)',
             data: phases.map((ph) => ph.plannedProgress ?? 0),
             backgroundColor: '#2563eb',
             borderRadius: 5
           },
           {
-            label: 'Actual (%)',
+            label: isMilestone ? 'Actual Contribution (%)' : 'Actual (%)',
             data: phases.map((ph) => ph.actualProgress ?? 0),
             backgroundColor: '#0d9488',
             borderRadius: 5
@@ -235,8 +289,33 @@ export class AnalyticsComponent {
     };
   });
 
-  public readonly statusDistConfig = computed<ChartConfiguration>(() => {
-    const dist = this.state.projectProgress()?.statusDistribution;
+  public readonly fourthChartConfig = computed<ChartConfiguration>(() => {
+    const p = this.state.projectProgress();
+    if (p?.calculationMethodType === 'milestone') {
+      const phases = p.phaseSummary ?? [];
+      const palette = ['#2563eb', '#0d9488', '#7c3aed', '#d97706', '#16a34a', '#0284c7'];
+      return {
+        type: 'doughnut',
+        data: {
+          labels: phases.map((ph) => ph.taskName),
+          datasets: [
+            {
+              data: phases.map((ph) => ph.effectiveMilestoneWeightage ?? 0),
+              backgroundColor: phases.map((_, idx) => palette[idx % palette.length]),
+              borderWidth: 2,
+              borderColor: '#ffffff'
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { position: 'right' } }
+        }
+      };
+    }
+
+    const dist = p?.statusDistribution;
     return {
       type: 'doughnut',
       data: {

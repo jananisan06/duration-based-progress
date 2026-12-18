@@ -5,7 +5,9 @@ import {
 } from '../config/env';
 import {
   ActualProgressSource,
+  CalculationMethod,
   LeafWorkingDayInfo,
+  MilestoneWarning,
   PhaseProgressSummary,
   ProjectCalendarRecord,
   ProjectProgressResponse,
@@ -18,6 +20,7 @@ import {
 } from '../types/domain';
 import { ValidationError } from '../types/errors';
 import { buildTaskHierarchy } from './hierarchy';
+import { calculateMilestoneProjectProgress } from './milestoneEngine';
 import {
   buildProjectPrefixIndex,
   calculateLeafPlannedProgress,
@@ -106,6 +109,7 @@ interface InternalMetrics {
   scheduleIndicator: ScheduleIndicator;
   actualProgressSource: ActualProgressSource;
   workingDays?: LeafWorkingDayInfo;
+  dateWarnings?: string[];
 }
 
 function computeArithmeticMean(values: Array<number | null>): number | null {
@@ -121,17 +125,16 @@ function computeArithmeticMean(values: Array<number | null>): number | null {
 }
 
 export interface ProjectCalculationOptions {
+  method?: CalculationMethod;
   includeHierarchy?: boolean;
   onTrackTolerance?: number;
   statusFallbackMap?: Record<TaskStatus, number>;
+  throwOnStrictError?: boolean;
 }
 
 /**
- * Full bottom-up project progress engine using:
- * 1. Map-based hierarchy construction & cycle checks
- * 2. Set-based holiday + prefix-sum working-day calculation
- * 3. Iterative post-order DFS aggregation (equal-child arithmetic mean)
- * 4. Final-stage percentage rounding
+ * Unified project progress dispatcher supporting Duration-Based (default)
+ * and Milestone-Based calculation methods on the same hierarchy and calendar.
  */
 export function calculateProjectProgress(
   project: ProjectRecord,
@@ -143,6 +146,18 @@ export function calculateProjectProgress(
   response: ProjectProgressResponse;
   nodeMetricsMap: Map<string, TaskProgressNode>;
 } {
+  const effectiveMethod: CalculationMethod =
+    options.method ?? project.defaultCalculationMethod ?? 'duration';
+
+  if (effectiveMethod === 'milestone') {
+    return calculateMilestoneProjectProgress(project, tasks, calendar, asOfDate, {
+      includeHierarchy: options.includeHierarchy,
+      onTrackTolerance: options.onTrackTolerance,
+      statusFallbackMap: options.statusFallbackMap,
+      throwOnStrictError: options.throwOnStrictError
+    });
+  }
+
   const {
     includeHierarchy = true,
     onTrackTolerance = env.onTrackTolerance,
@@ -151,7 +166,12 @@ export function calculateProjectProgress(
 
   const { roots, postOrderNodes } = buildTaskHierarchy(project.projectId, tasks);
   const activeTasks = postOrderNodes.map((n) => n.task);
-  const projectDateRange = computeProjectDateRange(activeTasks);
+  const computedRange = computeProjectDateRange(activeTasks);
+  const projectDateRange = {
+    startDate: computedRange.startDate ?? project.startDate ?? null,
+    endDate: computedRange.endDate ?? project.endDate ?? null
+  };
+  const dateWarningsList: MilestoneWarning[] = [];
 
   const lookup = createCalendarLookup(calendar);
   const leafTasks = activeTasks.filter((t) => t.taskType === 'LEAF_TASK');
@@ -223,6 +243,26 @@ export function calculateProjectProgress(
         behindScheduleLeafTaskCount++;
       }
 
+      const dateWarnings: string[] = [];
+      if (
+        project.startDate &&
+        project.endDate &&
+        plannedResult.workingDays.isValidRange &&
+        task.startDate &&
+        task.endDate &&
+        (task.startDate < project.startDate || task.endDate > project.endDate)
+      ) {
+        const msg = `Task "${task.taskName}" (${task.startDate}..${task.endDate}) falls outside project baseline range (${project.startDate}..${project.endDate}).`;
+        dateWarnings.push(msg);
+        dateWarningsList.push({
+          code: 'CHILD_OUTSIDE_PROJECT_DATES',
+          taskId: task.taskId,
+          parentId: task.parentId,
+          message: msg,
+          severity: 'warning'
+        });
+      }
+
       rawMetrics.set(task.taskId, {
         startDate: task.startDate,
         endDate: task.endDate,
@@ -231,7 +271,8 @@ export function calculateProjectProgress(
         variance,
         scheduleIndicator,
         actualProgressSource: actualResult.actualProgressSource,
-        workingDays: plannedResult.workingDays
+        workingDays: plannedResult.workingDays,
+        ...(dateWarnings.length > 0 ? { dateWarnings } : {})
       });
     } else {
       if (node.children.length === 0) {
@@ -336,6 +377,9 @@ export function calculateProjectProgress(
       scheduleIndicator: metric.scheduleIndicator,
       actualProgressSource: metric.actualProgressSource,
       ...(metric.workingDays ? { workingDays: metric.workingDays } : {}),
+      ...(metric.dateWarnings && metric.dateWarnings.length > 0
+        ? { dateWarnings: metric.dateWarnings }
+        : {}),
       updatedAt: hNode.task.updatedAt.toISOString(),
       children: serializedChildren
     };
@@ -378,6 +422,12 @@ export function calculateProjectProgress(
     completedLeafTaskCount,
     behindScheduleLeafTaskCount,
     calculationMethod: CALCULATION_METHOD,
+    calculationMethodType: 'duration',
+    milestoneValidationMode: project.milestoneValidationMode ?? 'STRICT',
+    milestoneConfigStatus: project.milestoneConfigStatus ?? 'UNCONFIGURED',
+    milestoneConfigVersion: project.milestoneConfigVersion ?? 1,
+    isFinalizedReport: true,
+    validationWarnings: dateWarningsList,
     actualProgressNote: ACTUAL_PROGRESS_NOTE,
     actualProgressDataTimestamp: new Date(latestUpdatedAtMs).toISOString(),
     phaseSummary,

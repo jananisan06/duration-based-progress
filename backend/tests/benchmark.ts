@@ -1,6 +1,7 @@
 import { performance } from 'perf_hooks';
 import { ProjectCalendarRecord, ProjectRecord, TaskRecord } from '../src/types/domain';
 import { buildTaskHierarchy } from '../src/utils/hierarchy';
+import { calculateMilestoneProjectProgress } from '../src/utils/milestoneEngine';
 import { calculateProjectProgress } from '../src/utils/progressCalculator';
 
 function generateSyntheticHierarchy(targetTaskCount: number): {
@@ -14,6 +15,11 @@ function generateSyntheticHierarchy(targetTaskCount: number): {
     projectName: `Synthetic Benchmark (${targetTaskCount} tasks)`,
     description: 'Synthetic 3-level hierarchy for performance benchmarking',
     timezone: 'UTC',
+    defaultCalculationMethod: 'duration',
+    milestoneValidationMode: 'STRICT',
+    milestoneConfigStatus: 'FINALIZED',
+    milestoneConfigVersion: 1,
+    milestoneWeights: {},
     createdAt: now,
     updatedAt: now
   };
@@ -42,6 +48,7 @@ function generateSyntheticHierarchy(targetTaskCount: number): {
       endDate: null,
       status: 'IN_PROGRESS',
       activePercentage: null,
+      manualMilestonePercentage: null,
       isDeleted: false,
       createdAt: now,
       updatedAt: now
@@ -60,6 +67,7 @@ function generateSyntheticHierarchy(targetTaskCount: number): {
         endDate: null,
         status: 'IN_PROGRESS',
         activePercentage: null,
+        manualMilestonePercentage: null,
         isDeleted: false,
         createdAt: now,
         updatedAt: now
@@ -85,6 +93,7 @@ function generateSyntheticHierarchy(targetTaskCount: number): {
       endDate: `2026-12-${endDayStr}`,
       status: leafIdx % 3 === 0 ? 'COMPLETED' : 'IN_PROGRESS',
       activePercentage: leafIdx % 3 === 0 ? 100 : (leafIdx * 7) % 100,
+      manualMilestonePercentage: null,
       isDeleted: false,
       createdAt: now,
       updatedAt: now
@@ -98,40 +107,35 @@ function generateSyntheticHierarchy(targetTaskCount: number): {
 function runBenchmark(size: number): void {
   const { project, tasks, calendar } = generateSyntheticHierarchy(size);
 
-  if (global.gc) {
-    global.gc();
-  }
-  const memBefore = process.memoryUsage().heapUsed;
-
   const t0 = performance.now();
   buildTaskHierarchy(project.projectId, tasks);
   const t1 = performance.now();
 
-  const calcStart = performance.now();
-  const { response } = calculateProjectProgress(project, tasks, calendar, '2026-12-15');
-  const calcEnd = performance.now();
+  const durStart = performance.now();
+  const durRes = calculateProjectProgress(project, tasks, calendar, '2026-12-15', {
+    method: 'duration'
+  });
+  const durEnd = performance.now();
 
-  const memAfter = process.memoryUsage().heapUsed;
-  const hierarchyMs = t1 - t0;
-  const totalCalcMs = calcEnd - calcStart;
-  const progressOnlyMs = Math.max(0, totalCalcMs - hierarchyMs);
-  const deltaKb = Math.round((memAfter - memBefore) / 1024);
+  const msStart = performance.now();
+  const msRes = calculateMilestoneProjectProgress(project, tasks, calendar, '2026-12-15');
+  const msEnd = performance.now();
 
   console.log(
     JSON.stringify({
-      taskCount: response.totalTaskCount,
-      leafCount: response.leafTaskCount,
-      hierarchyConstructionMs: Number(hierarchyMs.toFixed(3)),
-      progressCalculationAndSerializationMs: Number(progressOnlyMs.toFixed(3)),
-      totalProcessingMs: Number(totalCalcMs.toFixed(3)),
-      heapDeltaKb: deltaKb,
-      plannedProgress: response.plannedProgress,
-      actualProgress: response.actualProgress
+      taskCount: durRes.response.totalTaskCount,
+      leafCount: durRes.response.leafTaskCount,
+      hierarchyConstructionMs: Number((t1 - t0).toFixed(3)),
+      durationTotalMs: Number((durEnd - durStart).toFixed(3)),
+      milestoneTotalMs: Number((msEnd - msStart).toFixed(3)),
+      durationPlanned: durRes.response.plannedProgress,
+      milestonePlanned: msRes.response.plannedProgress,
+      milestoneActual: msRes.response.actualProgress
     })
   );
 }
 
-console.log('Running pure backend calculation benchmarks (isolated from DB/HTTP/UI):');
+console.log('Running pure backend calculation benchmarks (Duration + Milestone):');
 for (const size of [100, 1000, 10000]) {
   runBenchmark(size);
 }

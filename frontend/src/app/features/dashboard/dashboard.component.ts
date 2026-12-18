@@ -2,11 +2,14 @@ import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/c
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { WorkspaceStateService } from '../../core/services/workspace-state.service';
 import { KpiCardComponent } from '../../shared/components/kpi-card/kpi-card.component';
+import { ProgressBarComponent } from '../../shared/components/progress-bars/progress-bars.component';
 import { ScheduleBadgeComponent } from '../../shared/components/schedule-badge/schedule-badge.component';
 import { StatusBadgeComponent } from '../../shared/components/status-badge/status-badge.component';
+import { CreateProjectDialogComponent } from '../projects/create-project-dialog.component';
 
 @Component({
   selector: 'app-dashboard',
@@ -15,8 +18,10 @@ import { StatusBadgeComponent } from '../../shared/components/status-badge/statu
     CommonModule,
     RouterLink,
     MatButtonModule,
+    MatDialogModule,
     MatIconModule,
     KpiCardComponent,
+    ProgressBarComponent,
     ScheduleBadgeComponent,
     StatusBadgeComponent
   ],
@@ -38,9 +43,17 @@ import { StatusBadgeComponent } from '../../shared/components/status-badge/statu
           <div class="header-main">
             <div class="title-line">
               <h1 class="project-title">{{ p.projectName }}</h1>
+              <span class="method-pill" [class.milestone]="p.calculationMethodType === 'milestone'">
+                {{ p.calculationMethodType === 'milestone' ? 'Milestone-Based' : 'Duration-Based' }}
+              </span>
+              @if (p.calculationMethodType === 'milestone' && p.milestoneValidationMode) {
+                <span class="mode-pill">
+                  {{ p.milestoneValidationMode }} Mode · {{ p.milestoneConfigStatus }}
+                </span>
+              }
               <app-schedule-badge [indicator]="p.scheduleIndicator"></app-schedule-badge>
             </div>
-            <p class="project-desc">{{ p.description }}</p>
+            <p class="project-desc">{{ p.description || 'No project description provided.' }}</p>
             <div class="meta-pills">
               <span class="meta-item">
                 <mat-icon aria-hidden="true">date_range</mat-icon>
@@ -56,16 +69,57 @@ import { StatusBadgeComponent } from '../../shared/components/status-badge/statu
                 <mat-icon aria-hidden="true">public</mat-icon>
                 Timezone: <strong>{{ p.timezone }}</strong>
               </span>
-              
+              <span class="meta-item">
+                <mat-icon aria-hidden="true">functions</mat-icon>
+                Rollup:
+                <strong>
+                  {{
+                    p.calculationMethodType === 'milestone'
+                      ? 'Weighted Contribution Sum'
+                      : 'Equal-Child Arithmetic Mean'
+                  }}
+                </strong>
+              </span>
             </div>
           </div>
           <div class="header-actions">
+            <button mat-stroked-button type="button" (click)="openCreateProject()">
+              <mat-icon aria-hidden="true">create_new_folder</mat-icon>
+              <span>Create Project</span>
+            </button>
             <a mat-flat-button color="primary" routerLink="/planner">
               <mat-icon aria-hidden="true">account_tree</mat-icon>
               <span>Open Project Planner</span>
             </a>
           </div>
         </section>
+
+        @if (p.calculationMethodType === 'milestone' && p.isFinalizedReport === false) {
+          <div class="draft-banner enterprise-card" role="alert">
+            <mat-icon aria-hidden="true">warning_amber</mat-icon>
+            <div>
+              <strong>Draft Milestone Configuration (Not Finalized):</strong>
+              <span>
+                Current weightages do not form a finalized 100% allocation. Values below are draft estimates;
+                adjust weightages in the Project Planner to finalize.
+              </span>
+            </div>
+          </div>
+        }
+
+        @if ((p.validationWarnings?.length ?? 0) > 0) {
+          <div class="warn-banner enterprise-card">
+            <mat-icon aria-hidden="true">notifications_active</mat-icon>
+            <div class="warn-list">
+              <strong>Configuration & Schedule Warnings ({{ p.validationWarnings!.length }}):</strong>
+              <ul>
+                @for (w of p.validationWarnings!; track w.message) {
+                  <li>{{ w.message }}</li>
+                }
+              </ul>
+            </div>
+          </div>
+        }
 
         <div class="info-note enterprise-card">
           <mat-icon aria-hidden="true">info</mat-icon>
@@ -78,7 +132,7 @@ import { StatusBadgeComponent } from '../../shared/components/status-badge/statu
         <!-- 6 KPI Cards -->
         <section class="kpi-grid" aria-label="Key Performance Indicators">
           <app-kpi-card
-            label="Overall Planned"
+            [label]="p.calculationMethodType === 'milestone' ? 'Planned Weighted Progress' : 'Overall Planned'"
             [value]="formatPct(p.plannedProgress)"
             [subtitle]="'As of ' + p.asOfDate"
             icon="schedule"
@@ -86,7 +140,7 @@ import { StatusBadgeComponent } from '../../shared/components/status-badge/statu
           ></app-kpi-card>
 
           <app-kpi-card
-            label="Overall Actual"
+            [label]="p.calculationMethodType === 'milestone' ? 'Actual Weighted Progress' : 'Overall Actual'"
             [value]="formatPct(p.actualProgress)"
             subtitle="Latest recorded progress"
             icon="trending_up"
@@ -126,6 +180,71 @@ import { StatusBadgeComponent } from '../../shared/components/status-badge/statu
           ></app-kpi-card>
         </section>
 
+        <!-- Phase-wise Progress Summary -->
+        <section class="enterprise-card table-card">
+          <div class="card-header">
+            <h2>Phase-wise Progress Summary</h2>
+            <span class="card-sub">
+              {{
+                p.calculationMethodType === 'milestone'
+                  ? 'Milestone weightages, individual phase completion, and weighted project contributions'
+                  : 'Bottom-up arithmetic mean from immediate child task groups'
+              }}
+            </span>
+          </div>
+          @if (p.phaseSummary.length === 0) {
+            <p class="empty-msg">
+              No phases created yet. Open the Project Planner to create a Phase, Task Group, and Leaf Tasks.
+            </p>
+          } @else {
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Phase</th>
+                    @if (p.calculationMethodType === 'milestone') {
+                      <th class="num">Effective Weight</th>
+                      <th>Planned Completion</th>
+                      <th>Actual Completion</th>
+                    }
+                    <th>{{ p.calculationMethodType === 'milestone' ? 'Planned Contribution' : 'Planned Progress' }}</th>
+                    <th>{{ p.calculationMethodType === 'milestone' ? 'Actual Contribution' : 'Actual Progress' }}</th>
+                    <th class="num">Variance</th>
+                    <th>Schedule Status</th>
+                    <th class="num">Completed Leaves</th>
+                    <th class="num">Behind Leaves</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (phase of p.phaseSummary; track phase.taskId) {
+                    <tr>
+                      <td>
+                        <div class="phase-name">
+                          <strong>{{ phase.taskName }}</strong>
+                          <span class="id-chip">{{ phase.taskId }}</span>
+                        </div>
+                      </td>
+                      @if (p.calculationMethodType === 'milestone') {
+                        <td class="num-cell">{{ formatPct(phase.effectiveMilestoneWeightage) }}</td>
+                        <td><app-progress-bar [value]="phase.plannedCompletion ?? null" variant="planned"></app-progress-bar></td>
+                        <td><app-progress-bar [value]="phase.actualCompletion ?? null" variant="actual"></app-progress-bar></td>
+                      }
+                      <td><app-progress-bar [value]="phase.plannedProgress" variant="planned"></app-progress-bar></td>
+                      <td><app-progress-bar [value]="phase.actualProgress" variant="actual"></app-progress-bar></td>
+                      <td class="num-cell" [class.neg]="(phase.variance ?? 0) < -0.01" [class.pos]="(phase.variance ?? 0) > 0.01">
+                        {{ formatVariance(phase.variance) }}
+                      </td>
+                      <td><app-schedule-badge [indicator]="phase.scheduleIndicator"></app-schedule-badge></td>
+                      <td class="num-cell">{{ phase.completedLeafTaskCount }} / {{ phase.leafTaskCount }}</td>
+                      <td class="num-cell">{{ phase.behindScheduleLeafTaskCount }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        </section>
+
         <!-- Behind Schedule & Recently Updated Lists -->
         <section class="lists-grid">
           <div class="enterprise-card list-card">
@@ -151,8 +270,12 @@ import { StatusBadgeComponent } from '../../shared/components/status-badge/statu
                       </span>
                     </div>
                     <div class="task-row-metrics">
-                      <span class="metric-pill planned-text">Plan: {{ formatPct(task.plannedProgress) }}</span>
-                      <span class="metric-pill actual-text">Act: {{ formatPct(task.actualProgress) }}</span>
+                      <span class="metric-pill planned-text">
+                        Plan: {{ formatPct(p.calculationMethodType === 'milestone' ? task.plannedContribution : task.plannedProgress) }}
+                      </span>
+                      <span class="metric-pill actual-text">
+                        Act: {{ formatPct(p.calculationMethodType === 'milestone' ? task.actualContribution : task.actualProgress) }}
+                      </span>
                       <span class="metric-pill neg">{{ formatVariance(task.variance) }}</span>
                     </div>
                   </div>
@@ -185,7 +308,9 @@ import { StatusBadgeComponent } from '../../shared/components/status-badge/statu
                     </div>
                     <div class="task-row-metrics">
                       <app-status-badge [status]="task.status"></app-status-badge>
-                      <span class="metric-pill actual-text">{{ formatPct(task.actualProgress) }}</span>
+                      <span class="metric-pill actual-text">
+                        {{ formatPct(p.calculationMethodType === 'milestone' ? task.actualCompletion : task.actualProgress) }}
+                      </span>
                     </div>
                   </div>
                 }
@@ -222,7 +347,7 @@ import { StatusBadgeComponent } from '../../shared/components/status-badge/statu
       .title-line {
         display: flex;
         align-items: center;
-        gap: 12px;
+        gap: 10px;
         flex-wrap: wrap;
       }
       .project-title {
@@ -230,6 +355,31 @@ import { StatusBadgeComponent } from '../../shared/components/status-badge/statu
         font-size: 20px;
         font-weight: 700;
         color: var(--color-text-primary);
+      }
+      .method-pill {
+        font-size: 11.5px;
+        font-weight: 700;
+        padding: 3px 10px;
+        border-radius: 999px;
+        background: #dbeafe;
+        color: #1e40af;
+      }
+      .method-pill.milestone {
+        background: #ccfbf1;
+        color: #0f766e;
+      }
+      .mode-pill {
+        font-size: 11.5px;
+        font-weight: 600;
+        padding: 3px 9px;
+        border-radius: 999px;
+        background: #f1f5f9;
+        color: #334155;
+      }
+      .header-actions {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
       }
       .project-desc {
         margin: 8px 0 12px;
@@ -255,6 +405,30 @@ import { StatusBadgeComponent } from '../../shared/components/status-badge/statu
         height: 16px;
         color: var(--color-planned);
       }
+      .draft-banner {
+        padding: 12px 16px;
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        background: #fef2f2;
+        border-color: #fecaca;
+        color: #991b1b;
+        font-size: 13px;
+      }
+      .warn-banner {
+        padding: 12px 16px;
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        background: #fffbeb;
+        border-color: #fde68a;
+        color: #92400e;
+        font-size: 12.5px;
+      }
+      .warn-list ul {
+        margin: 4px 0 0 18px;
+        padding: 0;
+      }
       .info-note {
         padding: 10px 16px;
         display: flex;
@@ -277,6 +451,7 @@ import { StatusBadgeComponent } from '../../shared/components/status-badge/statu
         grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
         gap: 14px;
       }
+      .table-card,
       .list-card {
         padding: 18px 20px;
       }
@@ -293,6 +468,45 @@ import { StatusBadgeComponent } from '../../shared/components/status-badge/statu
         font-size: 12px;
         color: var(--color-text-muted);
       }
+      .table-scroll {
+        overflow-x: auto;
+      }
+      .data-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+      .data-table th {
+        text-align: left;
+        padding: 10px 12px;
+        font-size: 11.5px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        color: var(--color-text-muted);
+        border-bottom: 1px solid var(--color-border);
+        background: #f8fafc;
+        white-space: nowrap;
+      }
+      .data-table th.num {
+        text-align: right;
+      }
+      .data-table td {
+        padding: 12px;
+        border-bottom: 1px solid #f1f5f9;
+        vertical-align: middle;
+        white-space: nowrap;
+      }
+      .phase-name {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .num-cell {
+        text-align: right;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
       .id-chip {
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         font-size: 11px;
@@ -304,6 +518,9 @@ import { StatusBadgeComponent } from '../../shared/components/status-badge/statu
       }
       .neg {
         color: var(--color-behind);
+      }
+      .pos {
+        color: var(--color-ahead);
       }
       .lists-grid {
         display: grid;
@@ -355,6 +572,7 @@ import { StatusBadgeComponent } from '../../shared/components/status-badge/statu
       .actual-text {
         color: var(--color-actual);
       }
+      .empty-msg,
       .empty-inline {
         display: flex;
         align-items: center;
@@ -374,6 +592,7 @@ import { StatusBadgeComponent } from '../../shared/components/status-badge/statu
 })
 export class DashboardComponent {
   public readonly state = inject(WorkspaceStateService);
+  private readonly dialog = inject(MatDialog);
 
   public readonly varianceAccent = computed<'ahead' | 'behind' | 'planned'>(() => {
     const indicator = this.state.projectProgress()?.scheduleIndicator;
@@ -381,6 +600,13 @@ export class DashboardComponent {
     if (indicator === 'BEHIND_SCHEDULE') return 'behind';
     return 'planned';
   });
+
+  public openCreateProject(): void {
+    this.dialog.open(CreateProjectDialogComponent, {
+      width: '640px',
+      autoFocus: false
+    });
+  }
 
   public formatPct(value: number | null | undefined): string {
     if (value === null || value === undefined) return 'N/A';

@@ -18,12 +18,15 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import {
   ScheduleIndicator,
   TaskProgressNode,
-  TaskStatus
+  TaskStatus,
+  TaskType
 } from '../../core/models/progress.models';
 import { WorkspaceStateService } from '../../core/services/workspace-state.service';
 import { ProgressBarComponent } from '../../shared/components/progress-bars/progress-bars.component';
 import { ScheduleBadgeComponent } from '../../shared/components/schedule-badge/schedule-badge.component';
 import { StatusBadgeComponent } from '../../shared/components/status-badge/status-badge.component';
+import { ConfigureWeightageDialogComponent } from './configure-weightage-dialog.component';
+import { CreateTaskDialogComponent } from './create-task-dialog.component';
 import { EditTaskDialogComponent } from './edit-task-dialog.component';
 
 export interface FlattenedTreeRow {
@@ -52,16 +55,49 @@ type SortField = 'default' | 'taskName' | 'plannedProgress' | 'actualProgress' |
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="planner-page">
-      <!-- Toolbar & Filters -->
+      <!-- Toolbar & Creation Actions -->
       <section class="enterprise-card toolbar-card">
         <div class="toolbar-top">
           <div>
-            <h1 class="page-title">Hierarchical Project Planner</h1>
+            <div class="title-row">
+              <h1 class="page-title">Hierarchical Project Planner</h1>
+              <span class="method-chip" [class.milestone]="isMilestoneMode()">
+                {{ isMilestoneMode() ? 'Milestone-Based' : 'Duration-Based' }}
+              </span>
+              @if (isMilestoneMode() && state.projectProgress()?.milestoneValidationMode) {
+                <span class="mode-chip">
+                  {{ state.projectProgress()?.milestoneValidationMode }} Mode ·
+                  {{ state.projectProgress()?.milestoneConfigStatus }}
+                </span>
+              }
+            </div>
             <p class="page-sub">
-              Bottom-up progress aggregation across Phases, Task Groups, and Leaf Tasks (as of {{ state.asOfDate() }})
+              {{
+                isMilestoneMode()
+                  ? 'Top-down weightage distribution and bottom-up weighted contribution rollup'
+                  : 'Bottom-up equal-child arithmetic mean across Phases, Task Groups, and Leaf Tasks'
+              }} (as of {{ state.asOfDate() }})
             </p>
           </div>
           <div class="toolbar-actions">
+            <button mat-flat-button color="primary" type="button" (click)="openCreateTask('PHASE')">
+              <mat-icon aria-hidden="true">create_new_folder</mat-icon>
+              <span>Create Phase</span>
+            </button>
+            <button mat-stroked-button color="primary" type="button" (click)="openCreateTask('TASK_GROUP')">
+              <mat-icon aria-hidden="true">workspaces</mat-icon>
+              <span>Create Task Group</span>
+            </button>
+            <button mat-stroked-button color="primary" type="button" (click)="openCreateTask('LEAF_TASK')">
+              <mat-icon aria-hidden="true">add_task</mat-icon>
+              <span>Create Leaf Task</span>
+            </button>
+            @if (isMilestoneMode()) {
+              <button mat-stroked-button type="button" (click)="openConfigureWeightage()">
+                <mat-icon aria-hidden="true">tune</mat-icon>
+                <span>Configure Weightage</span>
+              </button>
+            }
             <button mat-stroked-button type="button" (click)="expandAll()">
               <mat-icon aria-hidden="true">unfold_more</mat-icon>
               <span>Expand All</span>
@@ -70,12 +106,20 @@ type SortField = 'default' | 'taskName' | 'plannedProgress' | 'actualProgress' |
               <mat-icon aria-hidden="true">unfold_less</mat-icon>
               <span>Collapse All</span>
             </button>
-            <button mat-stroked-button type="button" (click)="state.refresh()">
-              <mat-icon aria-hidden="true">refresh</mat-icon>
-              <span>Refresh</span>
-            </button>
           </div>
         </div>
+
+        @if (isMilestoneMode() && (state.projectProgress()?.validationWarnings?.length ?? 0) > 0) {
+          <div class="planner-warning-bar" role="alert">
+            <mat-icon aria-hidden="true">warning_amber</mat-icon>
+            <div>
+              <strong>Milestone & Schedule Warnings:</strong>
+              @for (w of state.projectProgress()!.validationWarnings!; track w.message) {
+                <span class="warn-item">{{ w.message }}</span>
+              }
+            </div>
+          </div>
+        }
 
         <div class="filters-row">
           <div class="filter-field search-field">
@@ -167,10 +211,20 @@ type SortField = 'default' | 'taskName' | 'plannedProgress' | 'actualProgress' |
         } @else if (visibleRows().length === 0) {
           <div class="empty-state">
             <mat-icon aria-hidden="true">account_tree</mat-icon>
-            <h3>No matching tasks found</h3>
-            <p>Try adjusting your search query or active phase/status filters.</p>
+            <h3>No tasks found</h3>
+            <p>
+              {{
+                hasActiveFilters()
+                  ? 'Try adjusting your search query or active filters.'
+                  : 'Create your first Phase to start planning this project.'
+              }}
+            </p>
             @if (hasActiveFilters()) {
               <button mat-stroked-button type="button" (click)="clearFilters()">Reset Filters</button>
+            } @else {
+              <button mat-flat-button color="primary" type="button" (click)="openCreateTask('PHASE')">
+                Create First Phase
+              </button>
             }
           </div>
         } @else {
@@ -178,15 +232,27 @@ type SortField = 'default' | 'taskName' | 'plannedProgress' | 'actualProgress' |
             <table class="planner-table" aria-label="Hierarchical Project Planner">
               <thead>
                 <tr>
-                  <th>Task ID</th>
-                  <th class="col-name">Task Name</th>
+                  <th class="sticky-id">Task ID</th>
+                  <th class="sticky-name col-name">Task Name</th>
                   <th>Task Type</th>
                   <th>Start Date</th>
                   <th>End Date</th>
-                  <th class="num">Total Working Days</th>
-                  <th class="num">Elapsed Working Days</th>
-                  <th>Planned Progress</th>
-                  <th>Actual Progress</th>
+                  <th class="num">Total Days</th>
+                  <th class="num">Elapsed Days</th>
+
+                  @if (isMilestoneMode()) {
+                    <th class="num">Manual Wt %</th>
+                    <th class="num">Effective Wt %</th>
+                    <th>Source</th>
+                    <th>Plan Compl %</th>
+                    <th>Act Compl %</th>
+                    <th class="num">Plan Contrib %</th>
+                    <th class="num">Act Contrib %</th>
+                  } @else {
+                    <th>Planned Progress</th>
+                    <th>Actual Progress</th>
+                  }
+
                   <th class="num">Variance</th>
                   <th>Status</th>
                   <th>Schedule Indicator</th>
@@ -196,12 +262,12 @@ type SortField = 'default' | 'taskName' | 'plannedProgress' | 'actualProgress' |
               <tbody>
                 @for (row of visibleRows(); track row.node.taskId) {
                   <tr [class]="'row-' + row.node.taskType.toLowerCase()">
-                    <td>
+                    <td class="sticky-id">
                       <span class="id-chip">{{ row.node.taskId }}</span>
                     </td>
 
-                    <td class="col-name">
-                      <div class="tree-cell" [style.padding-left.px]="row.depth * 22">
+                    <td class="sticky-name col-name">
+                      <div class="tree-cell" [style.padding-left.px]="row.depth * 20">
                         @if (row.hasChildren) {
                           <button
                             type="button"
@@ -223,6 +289,15 @@ type SortField = 'default' | 'taskName' | 'plannedProgress' | 'actualProgress' |
                         </mat-icon>
 
                         <span class="task-name-text">{{ row.node.taskName }}</span>
+
+                        @if ((row.node.dateWarnings?.length ?? 0) > 0) {
+                          <mat-icon
+                            class="date-warn-icon"
+                            [matTooltip]="row.node.dateWarnings!.join(' ')"
+                          >
+                            schedule
+                          </mat-icon>
+                        }
                       </div>
                     </td>
 
@@ -236,20 +311,40 @@ type SortField = 'default' | 'taskName' | 'plannedProgress' | 'actualProgress' |
                     <td class="date-cell">{{ row.node.endDate || '—' }}</td>
 
                     <td class="num">
-  {{ row.node.workingDays?.totalPlannedWorkingDays ?? '—' }}
-</td>
-
-<td class="num">
-  {{ row.node.workingDays?.elapsedWorkingDays ?? '—' }}
-</td>
-
-                    <td>
-                      <app-progress-bar [value]="row.node.plannedProgress" variant="planned"></app-progress-bar>
+                      {{ row.node.workingDays?.totalPlannedWorkingDays ?? '—' }}
+                    </td>
+                    <td class="num">
+                      {{ row.node.workingDays?.elapsedWorkingDays ?? '—' }}
                     </td>
 
-                    <td>
-                      <app-progress-bar [value]="row.node.actualProgress" variant="actual"></app-progress-bar>
-                    </td>
+                    @if (isMilestoneMode()) {
+                      <td class="num">
+                        {{ row.node.manualMilestoneWeightage !== null && row.node.manualMilestoneWeightage !== undefined ? formatPct(row.node.manualMilestoneWeightage) : 'Auto' }}
+                      </td>
+                      <td class="num">
+                        <strong>{{ formatPct(row.node.effectiveMilestoneWeightage) }}</strong>
+                      </td>
+                      <td>
+                        <span class="src-pill" [class]="'src-' + (row.node.allocationSource || 'automatic').toLowerCase()">
+                          {{ row.node.allocationSource || 'AUTOMATIC' }}
+                        </span>
+                      </td>
+                      <td>
+                        <app-progress-bar [value]="row.node.plannedCompletion ?? null" variant="planned"></app-progress-bar>
+                      </td>
+                      <td>
+                        <app-progress-bar [value]="row.node.actualCompletion ?? null" variant="actual"></app-progress-bar>
+                      </td>
+                      <td class="num planned-num">{{ formatPct(row.node.plannedContribution) }}</td>
+                      <td class="num actual-num">{{ formatPct(row.node.actualContribution) }}</td>
+                    } @else {
+                      <td>
+                        <app-progress-bar [value]="row.node.plannedProgress" variant="planned"></app-progress-bar>
+                      </td>
+                      <td>
+                        <app-progress-bar [value]="row.node.actualProgress" variant="actual"></app-progress-bar>
+                      </td>
+                    }
 
                     <td
                       class="num variance-cell"
@@ -283,7 +378,7 @@ type SortField = 'default' | 'taskName' | 'plannedProgress' | 'actualProgress' |
                       } @else {
                         <span
                           class="readonly-tag"
-                          matTooltip="Calculated automatically as arithmetic mean of immediate children"
+                          [matTooltip]="isMilestoneMode() ? 'Sum of immediate children contributions' : 'Calculated automatically as arithmetic mean of immediate children'"
                         >
                           <mat-icon aria-hidden="true">lock_outline</mat-icon>
                           <span>Calculated</span>
@@ -319,10 +414,36 @@ type SortField = 'default' | 'taskName' | 'plannedProgress' | 'actualProgress' |
         gap: 12px;
         flex-wrap: wrap;
       }
+      .title-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
       .page-title {
         margin: 0;
         font-size: 19px;
         font-weight: 700;
+      }
+      .method-chip {
+        font-size: 11px;
+        font-weight: 700;
+        padding: 2px 9px;
+        border-radius: 999px;
+        background: #dbeafe;
+        color: #1e40af;
+      }
+      .method-chip.milestone {
+        background: #ccfbf1;
+        color: #0f766e;
+      }
+      .mode-chip {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #f1f5f9;
+        color: #334155;
       }
       .page-sub {
         margin: 4px 0 0;
@@ -334,6 +455,21 @@ type SortField = 'default' | 'taskName' | 'plannedProgress' | 'actualProgress' |
         gap: 8px;
         flex-wrap: wrap;
       }
+      .planner-warning-bar {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        padding: 10px 14px;
+        border-radius: 8px;
+        background: #fffbeb;
+        border: 1px solid #fde68a;
+        color: #92400e;
+        font-size: 12.5px;
+      }
+      .warn-item {
+        display: block;
+        margin-top: 2px;
+      }
       .filters-row {
         display: flex;
         flex-wrap: wrap;
@@ -344,11 +480,11 @@ type SortField = 'default' | 'taskName' | 'plannedProgress' | 'actualProgress' |
         display: flex;
         flex-direction: column;
         gap: 4px;
-        min-width: 165px;
+        min-width: 155px;
       }
       .search-field {
         flex: 1;
-        min-width: 220px;
+        min-width: 210px;
       }
       .filter-field label {
         font-size: 11px;
@@ -415,7 +551,6 @@ type SortField = 'default' | 'taskName' | 'plannedProgress' | 'actualProgress' |
       }
       .planner-table {
         width: 100%;
-        min-width: 1240px;
         border-collapse: collapse;
         font-size: 13px;
       }
@@ -445,8 +580,16 @@ type SortField = 'default' | 'taskName' | 'plannedProgress' | 'actualProgress' |
         text-align: right;
         font-variant-numeric: tabular-nums;
       }
-
-      /* Distinct styling per hierarchy level */
+      .sticky-id {
+        position: sticky;
+        left: 0;
+        z-index: 3;
+        background: inherit;
+        min-width: 72px;
+      }
+      .planner-table thead th.sticky-id {
+        z-index: 7;
+      }
       .row-phase {
         background: #f8fafc;
         font-weight: 700;
@@ -465,12 +608,11 @@ type SortField = 'default' | 'taskName' | 'plannedProgress' | 'actualProgress' |
       .planner-table tbody tr:hover {
         background: #eff6ff;
       }
-
       .tree-cell {
         display: flex;
         align-items: center;
         gap: 6px;
-        min-width: 240px;
+        min-width: 230px;
       }
       .expand-btn {
         width: 24px;
@@ -511,6 +653,12 @@ type SortField = 'default' | 'taskName' | 'plannedProgress' | 'actualProgress' |
       .icon-leaf_task {
         color: #64748b;
       }
+      .date-warn-icon {
+        font-size: 16px;
+        width: 16px;
+        height: 16px;
+        color: #d97706;
+      }
       .id-chip {
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         font-size: 11px;
@@ -537,6 +685,32 @@ type SortField = 'default' | 'taskName' | 'plannedProgress' | 'actualProgress' |
       .pill-leaf_task {
         background: #f1f5f9;
         color: #475569;
+      }
+      .src-pill {
+        font-size: 10.5px;
+        font-weight: 700;
+        padding: 2px 6px;
+        border-radius: 4px;
+      }
+      .src-manual {
+        background: #dbeafe;
+        color: #1d4ed8;
+      }
+      .src-automatic {
+        background: #f1f5f9;
+        color: #475569;
+      }
+      .src-normalized {
+        background: #fef3c7;
+        color: #b45309;
+      }
+      .planned-num {
+        color: var(--color-planned);
+        font-weight: 600;
+      }
+      .actual-num {
+        color: var(--color-actual);
+        font-weight: 600;
       }
       .date-cell {
         color: var(--color-text-secondary);
@@ -590,8 +764,12 @@ export class PlannerComponent implements OnInit, OnDestroy {
   public readonly sortField = signal<SortField>('default');
   public readonly expandedIds = signal<Set<string>>(new Set());
 
+  private lastExpandedProjectId = '';
   private readonly destroy$ = new Subject<void>();
 
+  public readonly isMilestoneMode = computed(
+    () => this.state.calculationMethod() === 'milestone'
+  );
   public readonly phases = computed(() => this.state.projectProgress()?.tasks ?? []);
 
   public readonly hasActiveFilters = computed(
@@ -602,26 +780,19 @@ export class PlannerComponent implements OnInit, OnDestroy {
       this.selectedIndicator() !== 'ALL'
   );
 
-  // constructor() {
-  //   // Expand all parent nodes by default when project tree loads
-  //   effect(() => {
-  //     const progress = this.state.projectProgress();
-  //     if (progress && progress.tasks.length > 0 && this.expandedIds().size === 0) {
-  //       this.expandedIds.set(this.collectAllParentIds(progress.tasks));
-  //     }
-  //   });
-  // }
   constructor() {
-  effect(() => {
-    const progress = this.state.projectProgress();
+    // Expand all parent nodes when a project loads for the first time,
+    // while preserving user collapse state across edits on the same project.
+    effect(() => {
+      const progress = this.state.projectProgress();
+      if (!progress) return;
 
-    if (progress && progress.tasks.length > 0) {
-      this.expandedIds.set(
-        this.collectAllParentIds(progress.tasks)
-      );
-    }
-  });
-}
+      if (progress.projectId !== this.lastExpandedProjectId) {
+        this.lastExpandedProjectId = progress.projectId;
+        this.expandedIds.set(this.collectAllParentIds(progress.tasks));
+      }
+    });
+  }
 
   public ngOnInit(): void {
     this.searchControl.valueChanges
@@ -715,6 +886,31 @@ export class PlannerComponent implements OnInit, OnDestroy {
     this.selectedIndicator.set('ALL');
   }
 
+  public openCreateTask(initialTaskType: TaskType): void {
+    const ref = this.dialog.open(CreateTaskDialogComponent, {
+      data: {
+        initialTaskType,
+        phases: this.phases()
+      },
+      width: '540px',
+      autoFocus: false
+    });
+    ref.afterClosed().subscribe((created) => {
+      if (created) {
+        const roots = this.state.projectProgress()?.tasks ?? [];
+        this.expandedIds.set(this.collectAllParentIds(roots));
+      }
+    });
+  }
+
+  public openConfigureWeightage(): void {
+    this.dialog.open(ConfigureWeightageDialogComponent, {
+      width: '880px',
+      maxWidth: '96vw',
+      autoFocus: false
+    });
+  }
+
   public openEditDialog(node: TaskProgressNode): void {
     if (node.taskType !== 'LEAF_TASK') return;
     this.dialog.open(EditTaskDialogComponent, {
@@ -744,6 +940,11 @@ export class PlannerComponent implements OnInit, OnDestroy {
       default:
         return 'Leaf Task';
     }
+  }
+
+  public formatPct(value: number | null | undefined): string {
+    if (value === null || value === undefined) return 'N/A';
+    return `${value.toFixed(2).replace(/\.00$/, '')}%`;
   }
 
   public formatVariance(value: number | null): string {

@@ -7,12 +7,60 @@ import {
   ProjectRecord,
   TaskRecord
 } from '../types/domain';
-import { DatabaseError } from '../types/errors';
+import { ConflictError, DatabaseError, NotFoundError } from '../types/errors';
 import {
+  CreateCalendarInput,
+  CreateProjectInput,
+  CreateTaskInput,
   IProgressRepository,
   ProjectDateBounds,
-  TaskProgressPatch
+  TaskProgressPatch,
+  UpdateCalendarInput,
+  UpdateMilestoneSettingsInput
 } from './interfaces';
+
+const PROJECT_PROJECTION = {
+  _id: 0,
+  projectId: 1,
+  projectName: 1,
+  description: 1,
+  timezone: 1,
+  startDate: 1,
+  endDate: 1,
+  defaultCalculationMethod: 1,
+  milestoneValidationMode: 1,
+  milestoneConfigStatus: 1,
+  milestoneConfigVersion: 1,
+  milestoneWeights: 1,
+  createdAt: 1,
+  updatedAt: 1
+} as const;
+
+const TASK_PROJECTION = {
+  _id: 0,
+  taskId: 1,
+  projectId: 1,
+  parentId: 1,
+  taskName: 1,
+  taskType: 1,
+  startDate: 1,
+  endDate: 1,
+  status: 1,
+  activePercentage: 1,
+  manualMilestonePercentage: 1,
+  isDeleted: 1,
+  createdAt: 1,
+  updatedAt: 1
+} as const;
+
+function isDuplicateKeyError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: number }).code === 11000
+  );
+}
 
 export class MongoProgressRepository implements IProgressRepository {
   public async ensureSeeded(): Promise<void> {
@@ -46,18 +94,7 @@ export class MongoProgressRepository implements IProgressRepository {
 
   public async getAllProjects(): Promise<ProjectRecord[]> {
     try {
-      const docs = await ProjectModel.find(
-        {},
-        {
-          _id: 0,
-          projectId: 1,
-          projectName: 1,
-          description: 1,
-          timezone: 1,
-          createdAt: 1,
-          updatedAt: 1
-        }
-      )
+      const docs = await ProjectModel.find({}, PROJECT_PROJECTION)
         .sort({ projectId: 1 })
         .lean<ProjectRecord[]>()
         .exec();
@@ -71,18 +108,7 @@ export class MongoProgressRepository implements IProgressRepository {
 
   public async getProjectById(projectId: string): Promise<ProjectRecord | null> {
     try {
-      const doc = await ProjectModel.findOne(
-        { projectId },
-        {
-          _id: 0,
-          projectId: 1,
-          projectName: 1,
-          description: 1,
-          timezone: 1,
-          createdAt: 1,
-          updatedAt: 1
-        }
-      )
+      const doc = await ProjectModel.findOne({ projectId }, PROJECT_PROJECTION)
         .lean<ProjectRecord | null>()
         .exec();
       return doc;
@@ -93,31 +119,64 @@ export class MongoProgressRepository implements IProgressRepository {
     }
   }
 
+  public async createProjectWithCalendar(
+    projectInput: CreateProjectInput,
+    calendarInput: CreateCalendarInput
+  ): Promise<{ project: ProjectRecord; calendar: ProjectCalendarRecord }> {
+    let projectCreated = false;
+    try {
+      const createdProjectDoc = await ProjectModel.create({
+        ...projectInput,
+        milestoneConfigStatus: 'UNCONFIGURED',
+        milestoneConfigVersion: 1,
+        milestoneWeights: {}
+      });
+      projectCreated = true;
+
+      const createdCalendarDoc = await ProjectCalendarModel.create({
+        ...calendarInput
+      });
+
+      return {
+        project: createdProjectDoc.toObject() as ProjectRecord,
+        calendar: createdCalendarDoc.toObject() as ProjectCalendarRecord
+      };
+    } catch (error) {
+      if (projectCreated) {
+        await ProjectModel.deleteOne({ projectId: projectInput.projectId }).exec().catch(() => undefined);
+      }
+      if (isDuplicateKeyError(error)) {
+        throw new ConflictError(
+          `Project with projectId "${projectInput.projectId}" already exists.`
+        );
+      }
+      throw new DatabaseError(`Failed to create project "${projectInput.projectId}" in MongoDB.`, {
+        cause: error instanceof Error ? error.message : String(error)
+      });
+    }
+  }
+
   public async getActiveTasksByProjectId(projectId: string): Promise<TaskRecord[]> {
     try {
-      const docs = await TaskModel.find(
-        { projectId, isDeleted: false },
-        {
-          _id: 0,
-          taskId: 1,
-          projectId: 1,
-          parentId: 1,
-          taskName: 1,
-          taskType: 1,
-          startDate: 1,
-          endDate: 1,
-          status: 1,
-          activePercentage: 1,
-          isDeleted: 1,
-          createdAt: 1,
-          updatedAt: 1
-        }
-      )
+      const docs = await TaskModel.find({ projectId, isDeleted: false }, TASK_PROJECTION)
         .lean<TaskRecord[]>()
         .exec();
       return docs;
     } catch (error) {
       throw new DatabaseError(`Failed to fetch tasks for project "${projectId}" from MongoDB.`, {
+        cause: error instanceof Error ? error.message : String(error)
+      });
+    }
+  }
+
+  public async getAllTaskIdsByProjectId(projectId: string): Promise<string[]> {
+    try {
+      const docs = await TaskModel.find({ projectId }, { _id: 0, taskId: 1 })
+        .lean<Array<{ taskId: string }>>()
+        .exec();
+      return docs.map((d) => d.taskId);
+    } catch (error) {
+      throw new DatabaseError(`Failed to fetch task IDs for project "${projectId}" from MongoDB.`, {
         cause: error instanceof Error ? error.message : String(error)
       });
     }
@@ -160,27 +219,32 @@ export class MongoProgressRepository implements IProgressRepository {
     try {
       const doc = await TaskModel.findOne(
         { projectId, taskId, isDeleted: false },
-        {
-          _id: 0,
-          taskId: 1,
-          projectId: 1,
-          parentId: 1,
-          taskName: 1,
-          taskType: 1,
-          startDate: 1,
-          endDate: 1,
-          status: 1,
-          activePercentage: 1,
-          isDeleted: 1,
-          createdAt: 1,
-          updatedAt: 1
-        }
+        TASK_PROJECTION
       )
         .lean<TaskRecord | null>()
         .exec();
       return doc;
     } catch (error) {
       throw new DatabaseError(`Failed to fetch task "${taskId}" from MongoDB.`, {
+        cause: error instanceof Error ? error.message : String(error)
+      });
+    }
+  }
+
+  public async createTask(taskInput: CreateTaskInput): Promise<TaskRecord> {
+    try {
+      const doc = await TaskModel.create({
+        ...taskInput,
+        isDeleted: false
+      });
+      return doc.toObject() as TaskRecord;
+    } catch (error) {
+      if (isDuplicateKeyError(error)) {
+        throw new ConflictError(
+          `Task with taskId "${taskInput.taskId}" already exists in project "${taskInput.projectId}".`
+        );
+      }
+      throw new DatabaseError(`Failed to create task "${taskInput.taskId}" in MongoDB.`, {
         cause: error instanceof Error ? error.message : String(error)
       });
     }
@@ -205,21 +269,7 @@ export class MongoProgressRepository implements IProgressRepository {
         { $set: updateSet },
         {
           new: true,
-          projection: {
-            _id: 0,
-            taskId: 1,
-            projectId: 1,
-            parentId: 1,
-            taskName: 1,
-            taskType: 1,
-            startDate: 1,
-            endDate: 1,
-            status: 1,
-            activePercentage: 1,
-            isDeleted: 1,
-            createdAt: 1,
-            updatedAt: 1
-          }
+          projection: TASK_PROJECTION
         }
       )
         .lean<TaskRecord | null>()
@@ -230,6 +280,79 @@ export class MongoProgressRepository implements IProgressRepository {
       throw new DatabaseError(`Failed to update task "${taskId}" in MongoDB.`, {
         cause: error instanceof Error ? error.message : String(error)
       });
+    }
+  }
+
+  /**
+   * Single-document atomic update with optimistic concurrency locking (`milestoneConfigVersion`).
+   * Works cleanly on standalone Docker MongoDB without requiring replica-set transactions.
+   */
+  public async updateMilestoneSettings(
+    projectId: string,
+    expectedVersion: number,
+    update: UpdateMilestoneSettingsInput
+  ): Promise<ProjectRecord> {
+    try {
+      const versionFilter =
+        expectedVersion === 1
+          ? {
+              projectId,
+              $or: [
+                { milestoneConfigVersion: 1 },
+                { milestoneConfigVersion: { $exists: false } }
+              ]
+            }
+          : { projectId, milestoneConfigVersion: expectedVersion };
+
+      const setFields: Record<string, unknown> = {
+        milestoneValidationMode: update.milestoneValidationMode,
+        milestoneConfigStatus: update.milestoneConfigStatus,
+        milestoneConfigVersion: expectedVersion + 1,
+        milestoneWeights: update.milestoneWeights
+      };
+
+      if (update.defaultCalculationMethod !== undefined) {
+        setFields.defaultCalculationMethod = update.defaultCalculationMethod;
+      }
+
+      const updated = await ProjectModel.findOneAndUpdate(
+        versionFilter,
+        { $set: setFields },
+        { new: true, projection: PROJECT_PROJECTION }
+      )
+        .lean<ProjectRecord | null>()
+        .exec();
+
+      if (!updated) {
+        const exists = await ProjectModel.exists({ projectId }).exec();
+        if (!exists) {
+          throw new NotFoundError(`Project "${projectId}" was not found.`);
+        }
+        throw new ConflictError(
+          `Concurrent milestone configuration modification detected for project "${projectId}". Expected version ${expectedVersion}. Refresh and retry.`
+        );
+      }
+
+      // Sync task documents in one bulkWrite (best-effort mirror; Project.milestoneWeights is atomic source of truth)
+      const bulkOps = Object.entries(update.milestoneWeights).map(([taskId, weight]) => ({
+        updateOne: {
+          filter: { projectId, taskId, isDeleted: false },
+          update: { $set: { manualMilestonePercentage: weight } }
+        }
+      }));
+      if (bulkOps.length > 0) {
+        await TaskModel.bulkWrite(bulkOps, { ordered: false });
+      }
+
+      return updated;
+    } catch (error) {
+      if (error instanceof NotFoundError || error instanceof ConflictError) {
+        throw error;
+      }
+      throw new DatabaseError(
+        `Failed to update milestone settings for project "${projectId}" in MongoDB.`,
+        { cause: error instanceof Error ? error.message : String(error) }
+      );
     }
   }
 
@@ -251,6 +374,49 @@ export class MongoProgressRepository implements IProgressRepository {
       return doc;
     } catch (error) {
       throw new DatabaseError(`Failed to fetch calendar for "${projectId}" from MongoDB.`, {
+        cause: error instanceof Error ? error.message : String(error)
+      });
+    }
+  }
+
+  public async updateCalendar(
+    projectId: string,
+    update: UpdateCalendarInput
+  ): Promise<ProjectCalendarRecord> {
+    try {
+      const updated = await ProjectCalendarModel.findOneAndUpdate(
+        { projectId },
+        {
+          $set: {
+            projectId,
+            workingDaysOfWeek: update.workingDaysOfWeek,
+            holidays: update.holidays,
+            timezone: update.timezone
+          }
+        },
+        {
+          new: true,
+          upsert: true,
+          projection: {
+            _id: 0,
+            projectId: 1,
+            workingDaysOfWeek: 1,
+            holidays: 1,
+            timezone: 1,
+            updatedAt: 1
+          }
+        }
+      )
+        .lean<ProjectCalendarRecord | null>()
+        .exec();
+
+      if (!updated) {
+        throw new DatabaseError(`Failed to update calendar for "${projectId}".`);
+      }
+
+      return updated;
+    } catch (error) {
+      throw new DatabaseError(`Failed to update calendar for "${projectId}" in MongoDB.`, {
         cause: error instanceof Error ? error.message : String(error)
       });
     }
