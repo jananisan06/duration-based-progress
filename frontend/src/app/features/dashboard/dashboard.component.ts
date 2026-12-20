@@ -69,29 +69,15 @@ import { CreateProjectDialogComponent } from '../projects/create-project-dialog.
                 <mat-icon aria-hidden="true">public</mat-icon>
                 Timezone: <strong>{{ p.timezone }}</strong>
               </span>
-              <span class="meta-item">
-                <mat-icon aria-hidden="true">functions</mat-icon>
-                Rollup:
-                <strong>
-                  {{
-                    p.calculationMethodType === 'milestone'
-                      ? 'Weighted Contribution Sum'
-                      : 'Equal-Child Arithmetic Mean'
-                  }}
-                </strong>
-              </span>
+              
             </div>
           </div>
           <div class="header-actions">
-            <button mat-stroked-button type="button" (click)="openCreateProject()">
-              <mat-icon aria-hidden="true">create_new_folder</mat-icon>
-              <span>Create Project</span>
-            </button>
-            <a mat-flat-button color="primary" routerLink="/planner">
-              <mat-icon aria-hidden="true">account_tree</mat-icon>
-              <span>Open Project Planner</span>
-            </a>
-          </div>
+  <a mat-flat-button color="primary" routerLink="/planner">
+    <mat-icon aria-hidden="true">account_tree</mat-icon>
+    <span>Open Project Planner</span>
+  </a>
+</div>
         </section>
 
         @if (p.calculationMethodType === 'milestone' && p.isFinalizedReport === false) {
@@ -121,64 +107,87 @@ import { CreateProjectDialogComponent } from '../projects/create-project-dialog.
           </div>
         }
 
-        <div class="info-note enterprise-card">
-          <mat-icon aria-hidden="true">info</mat-icon>
-          <span>
-            {{ p.actualProgressNote }}
-            <strong>Latest Data Timestamp:</strong> {{ p.actualProgressDataTimestamp | date: 'medium' }}
-          </span>
-        </div>
+        
 
-        <!-- 6 KPI Cards -->
-        <section class="kpi-grid" aria-label="Key Performance Indicators">
-          <app-kpi-card
-            [label]="p.calculationMethodType === 'milestone' ? 'Planned Weighted Progress' : 'Overall Planned'"
-            [value]="formatPct(p.plannedProgress)"
-            [subtitle]="'As of ' + p.asOfDate"
-            icon="schedule"
-            accent="planned"
-          ></app-kpi-card>
+        
+<!-- Grouped KPI Cards -->
+<section class="kpi-grid" aria-label="Key Performance Indicators">
 
-          <app-kpi-card
-            [label]="p.calculationMethodType === 'milestone' ? 'Actual Weighted Progress' : 'Overall Actual'"
-            [value]="formatPct(p.actualProgress)"
-            subtitle="Latest recorded progress"
-            icon="trending_up"
-            accent="actual"
-          ></app-kpi-card>
+  <!-- Project Progress Group -->
+  <div class="kpi-group enterprise-card">
 
-          <app-kpi-card
-            label="Progress Variance"
-            [value]="formatVariance(p.variance)"
-            [subtitle]="p.scheduleIndicator.replaceAll('_', ' ')"
-            icon="compare_arrows"
-            [accent]="varianceAccent()"
-          ></app-kpi-card>
+    <div class="kpi-group-header">
+      <mat-icon aria-hidden="true">analytics</mat-icon>
+      <h3>Project Progress</h3>
+    </div>
 
-          <app-kpi-card
-            label="Total Tasks"
-            [value]="p.totalTaskCount + ''"
-            [subtitle]="p.leafTaskCount + ' executable leaf tasks'"
-            icon="format_list_bulleted"
-            accent="neutral"
-          ></app-kpi-card>
+    <div class="kpi-group-content">
 
-          <app-kpi-card
-            label="Completed Leaves"
-            [value]="p.completedLeafTaskCount + ' / ' + p.leafTaskCount"
-            subtitle="Status Completed/Closed or 100%"
-            icon="task_alt"
-            accent="ahead"
-          ></app-kpi-card>
+      <app-kpi-card
+        [label]="p.calculationMethodType === 'milestone' ? 'Planned Weighted Progress' : 'Overall Planned'"
+        [value]="formatPct(p.plannedProgress)"
+        icon="schedule"
+        accent="planned"
+        [grouped]="true"
+      ></app-kpi-card>
 
-          <app-kpi-card
-            label="Behind Schedule"
-            [value]="p.behindScheduleLeafTaskCount + ''"
-            subtitle="Leaf tasks with negative variance"
-            icon="warning_amber"
-            [accent]="p.behindScheduleLeafTaskCount > 0 ? 'behind' : 'ahead'"
-          ></app-kpi-card>
-        </section>
+      <app-kpi-card
+        [label]="p.calculationMethodType === 'milestone' ? 'Actual Weighted Progress' : 'Overall Actual'"
+        [value]="formatPct(p.actualProgress)"
+        icon="trending_up"
+        accent="actual"
+        [grouped]="true"
+      ></app-kpi-card>
+
+      <app-kpi-card
+        label="Progress Variance"
+        [value]="formatVariance(p.variance)"
+        icon="compare_arrows"
+        [accent]="varianceAccent()"
+        [grouped]="true"
+      ></app-kpi-card>
+
+    </div>
+  </div>
+
+  <!-- Task Execution Group -->
+  <div class="kpi-group enterprise-card">
+
+    <div class="kpi-group-header">
+      <mat-icon aria-hidden="true">task_alt</mat-icon>
+      <h3>Task Execution</h3>
+    </div>
+
+    <div class="kpi-group-content">
+
+      <app-kpi-card
+        label="Total Tasks"
+        [value]="p.totalTaskCount + ''"
+        icon="format_list_bulleted"
+        accent="neutral"
+        [grouped]="true"
+      ></app-kpi-card>
+
+      <app-kpi-card
+        label="Completed Leaves"
+        [value]="p.completedLeafTaskCount + ' / ' + p.leafTaskCount"
+        icon="task_alt"
+        accent="ahead"
+        [grouped]="true"
+      ></app-kpi-card>
+
+      <app-kpi-card
+        label="Behind Schedule"
+        [value]="p.behindScheduleLeafTaskCount + ''"
+        icon="warning_amber"
+        [accent]="p.behindScheduleLeafTaskCount > 0 ? 'behind' : 'ahead'"
+        [grouped]="true"
+      ></app-kpi-card>
+
+    </div>
+  </div>
+
+</section>
 
         <!-- Phase-wise Progress Summary -->
         <section class="enterprise-card table-card">
@@ -447,14 +456,93 @@ import { CreateProjectDialogComponent } from '../projects/create-project-dialog.
         flex-shrink: 0;
       }
       .kpi-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-        gap: 14px;
-      }
-      .table-card,
-      .list-card {
-        padding: 18px 20px;
-      }
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+  align-items: stretch;
+}
+
+
+/* Grouped KPI Layout */
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.kpi-group {
+  min-width: 0;
+  padding: 14px 16px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kpi-group-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.kpi-group-header h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.kpi-group-header mat-icon {
+  color: var(--color-planned);
+  font-size: 21px;
+  width: 21px;
+  height: 21px;
+}
+
+.kpi-group-content {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  flex: 1;
+}
+
+.kpi-group-content > app-kpi-card {
+  display: block;
+  min-width: 0;
+}
+
+.kpi-group-content > app-kpi-card:not(:first-child) {
+  border-left: 1px solid #e2e8f0;
+}
+
+/* Responsive Grouped KPI Layout */
+
+@media (max-width: 1100px) {
+  .kpi-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .kpi-group-content {
+    grid-template-columns: 1fr;
+  }
+
+  .kpi-group-content > app-kpi-card:not(:first-child) {
+    border-left: none;
+    border-top: 1px solid #e2e8f0;
+  }
+}
+
+
+.table-card,
+.list-card {
+  padding: 18px 20px;
+}
       .card-header {
         margin-bottom: 14px;
       }

@@ -80,18 +80,15 @@ type SortField = 'default' | 'taskName' | 'plannedProgress' | 'actualProgress' |
             </p>
           </div>
           <div class="toolbar-actions">
-            <button mat-flat-button color="primary" type="button" (click)="openCreateTask('PHASE')">
-              <mat-icon aria-hidden="true">create_new_folder</mat-icon>
-              <span>Create Phase</span>
-            </button>
-            <button mat-stroked-button color="primary" type="button" (click)="openCreateTask('TASK_GROUP')">
-              <mat-icon aria-hidden="true">workspaces</mat-icon>
-              <span>Create Task Group</span>
-            </button>
-            <button mat-stroked-button color="primary" type="button" (click)="openCreateTask('LEAF_TASK')">
-              <mat-icon aria-hidden="true">add_task</mat-icon>
-              <span>Create Leaf Task</span>
-            </button>
+            <button
+  mat-flat-button
+  color="primary"
+  type="button"
+  (click)="openCreateTask('PHASE')"
+>
+  <mat-icon aria-hidden="true">add</mat-icon>
+  <span>Create Task</span>
+</button>
             @if (isMilestoneMode()) {
               <button mat-stroked-button type="button" (click)="openConfigureWeightage()">
                 <mat-icon aria-hidden="true">tune</mat-icon>
@@ -827,7 +824,8 @@ export class PlannerComponent implements OnInit, OnDestroy {
     const walk = (nodes: TaskProgressNode[], depth: number): void => {
       for (const node of nodes) {
         const hasChildren = node.children.length > 0;
-        const isExpanded = filtering ? true : expanded.has(node.taskId);
+        // const isExpanded = filtering ? true : expanded.has(node.taskId);
+        const isExpanded = expanded.has(node.taskId);
         rows.push({ node, depth, hasChildren, isExpanded });
         if (hasChildren && isExpanded) {
           walk(node.children, depth + 1);

@@ -51,7 +51,7 @@ function taskDateOrderValidator(group: AbstractControl): ValidationErrors | null
   template: `
     <h2 mat-dialog-title class="dialog-title">
       <mat-icon aria-hidden="true">add_task</mat-icon>
-      <span>Create {{ taskTypeLabel() }}</span>
+      <span>Create Task</span>
     </h2>
 
     <mat-dialog-content class="dialog-content">
@@ -67,16 +67,17 @@ function taskDateOrderValidator(group: AbstractControl): ValidationErrors | null
           </mat-form-field>
 
           <mat-form-field appearance="outline">
-            <mat-label>Task ID (Optional, auto if blank)</mat-label>
-            <input matInput formControlName="taskId" placeholder="e.g. T015" />
+            <mat-label>Task ID (Optional)</mat-label>
+<input matInput formControlName="taskId" placeholder="e.g. T015" />
+<mat-hint>Auto-generated if blank</mat-hint>
           </mat-form-field>
         </div>
 
         <mat-form-field appearance="outline" class="full-width">
-          <mat-label>Task Name</mat-label>
+          <mat-label>{{ taskTypeLabel() }} Name</mat-label>
           <input matInput formControlName="taskName" placeholder="e.g. Cutover Readiness" />
           @if (form.controls.taskName.hasError('required')) {
-            <mat-error>Task name is required.</mat-error>
+            <mat-error>{{ taskTypeLabel() }} name is required.</mat-error>
           }
         </mat-form-field>
 
@@ -161,7 +162,9 @@ function taskDateOrderValidator(group: AbstractControl): ValidationErrors | null
         (click)="save()"
       >
         <mat-icon aria-hidden="true">save</mat-icon>
-        <span>{{ state.savingTask() ? 'Saving...' : 'Create Task' }}</span>
+        <span>
+  {{ state.savingTask() ? 'Saving...' : 'Create ' + taskTypeLabel() }}
+</span>
       </button>
     </mat-dialog-actions>
   `,
